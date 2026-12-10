@@ -30,7 +30,7 @@ DIR_BASE = os.path.dirname(os.path.abspath(__file__))
 DIR_VIDEOS = os.path.join(DIR_BASE, "Videos")
 DIR_SALIDA = os.path.join(DIR_BASE, "Resultados")
 VIDEOS = ["ruta_1.mp4", "ruta_2.mp4"]
-MOSTRAR = TrueS
+MOSTRAR = True
 
 # ----------------------------------------------------------------------------
 # Parametros
