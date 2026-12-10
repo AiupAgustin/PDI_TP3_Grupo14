@@ -5,22 +5,23 @@ TP3 - Procesamiento de Imagenes I - Deteccion de carril
 Pipeline aplicado a cada frame (basado en la Unidad 3 - Segmentacion y en las
 ayudas de la consigna):
 
-    1. Conversion a escala de grises.
-    2. Suavizado Gaussiano (cv2.GaussianBlur) para reducir ruido antes de Canny.
-    3. Deteccion de bordes de Canny (cv2.Canny).
-    4. Mascara poligonal (ROI) con cv2.fillPoly  -> AYUDA #2.
+    1. Conversion a escala de grises (cv2.cvtColor).
+    2. Suavizado Gaussiano (cv2.GaussianBlur) para reducir ruido antes de Canny  -> U2 / U3.
+    3. Deteccion de bordes de Canny (cv2.Canny)                                  -> U3.
+    4. Mascara poligonal (ROI) con cv2.fillPoly                                  -> AYUDA #2.
     5. Deteccion de segmentos con la Transformada de Hough probabilistica
-       (cv2.HoughLinesP)                         -> AYUDA #1.
+       (cv2.HoughLinesP)                                                         -> U3 + AYUDA #1.
     6. Clasificacion de los segmentos en linea izquierda / derecha segun su
-       pendiente y posicion, y ajuste de una unica recta por lado.
-    7. Dibujo de las dos lineas del carril en color AZUL y grabacion del video.
+       pendiente y posicion, y calculo de una unica recta por lado
+       (promedio de pendientes y ordenadas al origen, ponderado por longitud).
+    7. Dibujo de las dos lineas del carril en color AZUL y grabacion del video
+       (igual que en ejemplo_grabar_video.py).
 
 Uso:
-    python Deteccion_de_carril.py                 # muestra etapas + reproduce videos
-    python Deteccion_de_carril.py --sin-ventanas  # solo procesa y guarda los videos
+    python Deteccion_de_carril.py
+    Para procesar sin abrir ventanas (solo guardar los videos) poner MOSTRAR = False.
 """
 import os
-import argparse
 import cv2
 import numpy as np
 import matplotlib.pyplot as plt
@@ -29,6 +30,7 @@ DIR_BASE = os.path.dirname(os.path.abspath(__file__))
 DIR_VIDEOS = os.path.join(DIR_BASE, "Videos")
 DIR_SALIDA = os.path.join(DIR_BASE, "Resultados")
 VIDEOS = ["ruta_1.mp4", "ruta_2.mp4"]
+MOSTRAR = TrueS
 
 # ----------------------------------------------------------------------------
 # Parametros
@@ -52,9 +54,6 @@ HOUGH_MAX_GAP = 60          # distancia maxima entre puntos de una misma linea
 # Filtrado de segmentos
 PEND_MIN = 0.45             # |pendiente| minima (descarta segmentos casi horizontales)
 PEND_MAX = 2.5              # |pendiente| maxima (descarta segmentos casi verticales)
-
-# Suavizado temporal: promedio entre la recta del frame actual y la anterior
-ALPHA = 0.3                 # peso de la recta actual
 
 COLOR_CARRIL = (255, 0, 0)  # AZUL en BGR
 GROSOR = 10
@@ -137,30 +136,35 @@ def clasificar_segmentos(segmentos, W):
 
 def ajustar_recta(segmentos):
     """
-    Ajusta una unica recta x = a*y + b (por minimos cuadrados) a todos los
-    extremos de los segmentos de un lado, ponderando por la longitud de cada
-    segmento. Se parametriza x en funcion de y porque las lineas del carril
-    son "mas verticales que horizontales".
+    Obtiene una unica recta x = a*y + b a partir de todos los segmentos de un lado.
+    Para cada segmento se calcula su pendiente 'a' y su ordenada 'b' y luego se
+    promedian, dando mas peso a los segmentos mas largos (son los mas confiables).
+    Se escribe x en funcion de y porque las lineas del carril son "mas verticales
+    que horizontales" (asi se dibujan facil entre dos alturas fijas).
     """
     if len(segmentos) == 0:
         return None
-    ys, xs, ws = [], [], []
+    a_seg, b_seg, largos = [], [], []
     for x1, y1, x2, y2 in segmentos:
-        largo = np.hypot(x2 - x1, y2 - y1)
-        ys += [y1, y2]
-        xs += [x1, x2]
-        ws += [largo, largo]
-    a, b = np.polyfit(ys, xs, 1, w=np.sqrt(ws))
+        a = (x2 - x1) / (y2 - y1)          # y1 != y2: los horizontales ya se descartaron
+        a_seg.append(a)
+        b_seg.append(x1 - a * y1)
+        largos.append(np.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2))
+    a = np.average(a_seg, weights=largos)
+    b = np.average(b_seg, weights=largos)
     return np.array([a, b])
 
 
 def suavizar(actual, anterior):
-    """Promedio exponencial entre frames para evitar saltos (y cubrir frames sin deteccion)."""
+    """
+    Si en el frame actual no se detecto la linea se mantiene la del frame anterior.
+    Si se detecto, se promedia con la anterior para evitar saltos bruscos entre frames.
+    """
     if actual is None:
         return anterior
     if anterior is None:
         return actual
-    return ALPHA * actual + (1 - ALPHA) * anterior
+    return (actual + anterior) / 2
 
 
 def puntos_recta(recta, y_inf, y_sup):
@@ -172,21 +176,19 @@ def dibujar_carril(frame, recta_izq, recta_der):
     """Dibuja las lineas del carril en azul (desde el borde inferior hasta el borde superior de la ROI)."""
     H, W = frame.shape[:2]
     y_inf, y_sup = H - 1, int(ROI_Y_SUP * H)
-    capa = np.zeros_like(frame)
+    salida = frame.copy()
     for recta in (recta_izq, recta_der):
         if recta is not None:
             p1, p2 = puntos_recta(recta, y_inf, y_sup)
-            cv2.line(capa, p1, p2, COLOR_CARRIL, GROSOR)
-    salida = cv2.addWeighted(frame, 1.0, capa, 1.0, 0)
-    # Se fuerza el azul puro sobre los pixeles de la linea
-    salida[capa[:, :, 0] > 0] = COLOR_CARRIL
+            cv2.line(salida, p1, p2, COLOR_CARRIL, GROSOR)
     return salida
 
 
 def procesar_frame(frame, mask, estado):
     """Procesa un frame completo. 'estado' guarda las rectas del frame anterior."""
     gray, blur, bordes = detectar_bordes(frame)
-    bordes_roi = cv2.bitwise_and(bordes, mask)
+    bordes_roi = bordes.copy()
+    bordes_roi[mask == 0] = 0          # solo se conservan los bordes dentro de la ROI
     segmentos = detectar_segmentos(bordes_roi)
     izq, der = clasificar_segmentos(segmentos, frame.shape[1])
     r_izq = ajustar_recta(izq)
@@ -249,23 +251,6 @@ def mostrar_etapas(frame, nombre):
 # ----------------------------------------------------------------------------
 # Procesamiento completo de un video (puntos A y B)
 # ----------------------------------------------------------------------------
-def crear_video_writer(ruta_out, fps, size):
-    """
-    Se intenta grabar en H.264 ('avc1'), que es el codec que reproducen Windows
-    (Fotos / Peliculas y TV), los navegadores y VS Code. En Windows se usa el
-    backend Media Foundation (cv2.CAP_MSMF), que trae el encoder H.264 del sistema.
-    Si no esta disponible, se usa 'mp4v' (MPEG-4 Part 2), que solo abren
-    reproductores como VLC.
-    """
-    if os.name == "nt":
-        out = cv2.VideoWriter(ruta_out, cv2.CAP_MSMF, cv2.VideoWriter_fourcc(*'avc1'), fps, size)
-        if out.isOpened():
-            print("  Codec de salida: H.264 (avc1)")
-            return out
-    print("  Codec de salida: MPEG-4 Part 2 (mp4v) -> abrir con VLC")
-    return cv2.VideoWriter(ruta_out, cv2.VideoWriter_fourcc(*'mp4v'), fps, size)
-
-
 def procesar_video(ruta_in, ruta_out, mostrar=True):
     cap = cv2.VideoCapture(ruta_in)
     if not cap.isOpened():
@@ -277,7 +262,7 @@ def procesar_video(ruta_in, ruta_out, mostrar=True):
     n_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     print(f"  Resolucion: {width}x{height} | FPS: {fps} | Frames: {n_frames}")
 
-    out = crear_video_writer(ruta_out, fps, (width, height))
+    out = cv2.VideoWriter(ruta_out, cv2.VideoWriter_fourcc(*'mp4v'), fps, (width, height))
     mask = mascara_roi(height, width)
     estado = {"izq": None, "der": None}
     n, n_izq, n_der, n_ambas = 0, 0, 0, 0
@@ -319,12 +304,7 @@ def procesar_video(ruta_in, ruta_out, mostrar=True):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="TP3 PDI - Deteccion de carril")
-    parser.add_argument("--sin-ventanas", action="store_true",
-                        help="No muestra figuras ni reproduce los videos (solo procesa y guarda).")
-    args = parser.parse_args()
-    mostrar = not args.sin_ventanas
-
+    mostrar = MOSTRAR
     os.makedirs(DIR_SALIDA, exist_ok=True)
     for nombre in VIDEOS:
         ruta_in = os.path.join(DIR_VIDEOS, nombre)
