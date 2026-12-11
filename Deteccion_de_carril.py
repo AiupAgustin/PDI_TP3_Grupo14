@@ -1,26 +1,4 @@
-"""
-TP3 - Procesamiento de Imagenes I - Deteccion de carril
-=======================================================
 
-Pipeline aplicado a cada frame (basado en la Unidad 3 - Segmentacion y en las
-ayudas de la consigna):
-
-    1. Conversion a escala de grises (cv2.cvtColor).
-    2. Suavizado Gaussiano (cv2.GaussianBlur) para reducir ruido antes de Canny  -> U2 / U3.
-    3. Deteccion de bordes de Canny (cv2.Canny)                                  -> U3.
-    4. Mascara poligonal (ROI) con cv2.fillPoly                                  -> AYUDA #2.
-    5. Deteccion de segmentos con la Transformada de Hough probabilistica
-       (cv2.HoughLinesP)                                                         -> U3 + AYUDA #1.
-    6. Clasificacion de los segmentos en linea izquierda / derecha segun su
-       pendiente y posicion, y calculo de una unica recta por lado
-       (promedio de pendientes y ordenadas al origen, ponderado por longitud).
-    7. Dibujo de las dos lineas del carril en color AZUL y grabacion del video
-       (igual que en ejemplo_grabar_video.py).
-
-Uso:
-    python Deteccion_de_carril.py
-    Para procesar sin abrir ventanas (solo guardar los videos) poner MOSTRAR = False.
-"""
 import os
 import cv2
 import numpy as np
@@ -32,36 +10,34 @@ DIR_SALIDA = os.path.join(DIR_BASE, "Resultados")
 VIDEOS = ["ruta_1.mp4", "ruta_2.mp4"]
 MOSTRAR = True
 
-# ----------------------------------------------------------------------------
-# Parametros
-# ----------------------------------------------------------------------------
+
 K_GAUSS = (5, 5)            # Kernel del filtro Gaussiano
 SIGMA_GAUSS = 1.5
-CANNY_TH = (50, 150)        # Umbral bajo / alto de Canny (umbralado doble)
+CANNY_TH = (50, 150)        # Umbral bajo / alto de Canny 
 
-# ROI trapezoidal, en proporciones del ancho (W) y alto (H) del frame
-ROI_Y_SUP = 0.61            # altura (proporcion de H) del borde superior de la ROI
+
+ROI_Y_SUP = 0.61            # altura del borde superior de la ROI
 ROI_X_INF = (0.06, 0.96)    # x de los vertices inferiores (izq, der)
 ROI_X_SUP = (0.45, 0.55)    # x de los vertices superiores (izq, der)
 
-# Hough probabilistico
+
 HOUGH_RHO = 1               # resolucion en rho [pixeles]
 HOUGH_THETA = np.pi / 180   # resolucion en theta [rad]
 HOUGH_TH = 20               # minimo de votos en el acumulador
 HOUGH_MIN_LEN = 15          # longitud minima de segmento [pixeles]
 HOUGH_MAX_GAP = 60          # distancia maxima entre puntos de una misma linea
 
-# Filtrado de segmentos
-PEND_MIN = 0.45             # |pendiente| minima (descarta segmentos casi horizontales)
-PEND_MAX = 2.5              # |pendiente| maxima (descarta segmentos casi verticales)
+
+PEND_MIN = 0.45             # pendiente minima (descarta segmentos casi horizontales)
+PEND_MAX = 2.5              # pendiente maxima (descarta segmentos casi verticales)
 
 COLOR_CARRIL = (255, 0, 0)  # AZUL en BGR
 GROSOR = 10
 
 
-# ----------------------------------------------------------------------------
+
 # Funciones auxiliares
-# ----------------------------------------------------------------------------
+
 def imshow(img, new_fig=True, title=None, color_img=False, blocking=False, ticks=False):
     if new_fig:
         plt.figure()
@@ -87,14 +63,14 @@ def vertices_roi(H, W):
 
 
 def mascara_roi(H, W):
-    """AYUDA #2: mascara poligonal creada con cv2.fillPoly."""
+    """Máscara poligonal creada con cv2.fillPoly."""
     mask = np.zeros((H, W), dtype=np.uint8)
     cv2.fillPoly(mask, vertices_roi(H, W), 255)
     return mask
 
 
 def detectar_bordes(frame):
-    """Escala de grises -> suavizado Gaussiano -> Canny."""
+    """Detecta bordes con Canny y devuelve las imágenes en escala de grises, suavizada y de bordes."""
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     blur = cv2.GaussianBlur(gray, K_GAUSS, SIGMA_GAUSS)
     bordes = cv2.Canny(blur, *CANNY_TH)
@@ -102,7 +78,7 @@ def detectar_bordes(frame):
 
 
 def detectar_segmentos(bordes_roi):
-    """AYUDA #1: Transformada de Hough probabilistica."""
+    """Detecta segmentos de recta mediante Hough probabilística y devuelve un array (N, 4) con [x1, y1, x2, y2]."""
     lineas = cv2.HoughLinesP(bordes_roi, HOUGH_RHO, HOUGH_THETA, HOUGH_TH,
                              np.array([]), minLineLength=HOUGH_MIN_LEN,
                              maxLineGap=HOUGH_MAX_GAP)
@@ -138,7 +114,7 @@ def ajustar_recta(segmentos):
     """
     Obtiene una unica recta x = a*y + b a partir de todos los segmentos de un lado.
     Para cada segmento se calcula su pendiente 'a' y su ordenada 'b' y luego se
-    promedian, dando mas peso a los segmentos mas largos (son los mas confiables).
+    promedian, dando mas peso a los segmentos mas largos.
     Se escribe x en funcion de y porque las lineas del carril son "mas verticales
     que horizontales" (asi se dibujan facil entre dos alturas fijas).
     """
@@ -146,7 +122,7 @@ def ajustar_recta(segmentos):
         return None
     a_seg, b_seg, largos = [], [], []
     for x1, y1, x2, y2 in segmentos:
-        a = (x2 - x1) / (y2 - y1)          # y1 != y2: los horizontales ya se descartaron
+        a = (x2 - x1) / (y2 - y1)          
         a_seg.append(a)
         b_seg.append(x1 - a * y1)
         largos.append(np.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2))
@@ -188,7 +164,7 @@ def procesar_frame(frame, mask, estado):
     """Procesa un frame completo. 'estado' guarda las rectas del frame anterior."""
     gray, blur, bordes = detectar_bordes(frame)
     bordes_roi = bordes.copy()
-    bordes_roi[mask == 0] = 0          # solo se conservan los bordes dentro de la ROI
+    bordes_roi[mask == 0] = 0         
     segmentos = detectar_segmentos(bordes_roi)
     izq, der = clasificar_segmentos(segmentos, frame.shape[1])
     r_izq = ajustar_recta(izq)
@@ -202,20 +178,20 @@ def procesar_frame(frame, mask, estado):
     return salida, etapas
 
 
-# ----------------------------------------------------------------------------
+
 # Visualizacion de las etapas del procesamiento (sobre un frame del video)
-# ----------------------------------------------------------------------------
+
 def mostrar_etapas(frame, nombre):
     H, W = frame.shape[:2]
     mask = mascara_roi(H, W)
     estado = {"izq": None, "der": None}
     salida, et = procesar_frame(frame, mask, estado)
 
-    # ROI dibujada sobre el frame
+    
     frame_roi = frame.copy()
     cv2.polylines(frame_roi, vertices_roi(H, W), True, (0, 255, 0), 3)
 
-    # Todos los segmentos de Hough (rojo) y los clasificados (izq: amarillo, der: magenta)
+    
     img_hough = frame.copy()
     for x1, y1, x2, y2 in et["segmentos"]:
         cv2.line(img_hough, (x1, y1), (x2, y2), (0, 0, 255), 2)
@@ -248,9 +224,8 @@ def mostrar_etapas(frame, nombre):
     plt.show(block=True)
 
 
-# ----------------------------------------------------------------------------
 # Procesamiento completo de un video (puntos A y B)
-# ----------------------------------------------------------------------------
+
 def procesar_video(ruta_in, ruta_out, mostrar=True):
     cap = cv2.VideoCapture(ruta_in)
     if not cap.isOpened():
@@ -311,7 +286,6 @@ def main():
         ruta_out = os.path.join(DIR_SALIDA, nombre.replace(".mp4", "_carril.mp4"))
         print(f"\n==================== {nombre} ====================")
 
-        # --- A. Etapas del procesamiento sobre un frame representativo ---
         cap = cv2.VideoCapture(ruta_in)
         cap.set(cv2.CAP_PROP_POS_FRAMES, 50)
         ret, frame = cap.read()
@@ -323,7 +297,6 @@ def main():
             else:
                 _informar_frame(frame)
 
-        # --- A + B. Deteccion en todo el video y grabacion ---
         print("[A/B] Procesando video completo...")
         procesar_video(ruta_in, ruta_out, mostrar)
 
